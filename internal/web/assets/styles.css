@@ -187,7 +187,16 @@ pre:focus-visible {
   box-shadow: 0 2px 0 var(--lip);
 }
 
-.button:hover:not(:disabled) {
+.button:disabled {
+  cursor: not-allowed;
+  background: var(--well);
+  color: var(--muted);
+  border-color: var(--border);
+  box-shadow: none;
+  opacity: 0.72;
+}
+
+.button:not(.primary):not(.mono-btn):hover:not(:disabled) {
   background: var(--well);
 }
 
@@ -211,6 +220,12 @@ pre:focus-visible {
   box-shadow: 0 2px 0 var(--muted);
 }
 
+.button.primary:hover:not(:disabled) {
+  background: var(--primary);
+  color: var(--primary-ink);
+  filter: brightness(0.92);
+}
+
 :root[data-theme="carbon"] .button.primary {
   box-shadow: 0 2px 0 #799400;
 }
@@ -220,6 +235,12 @@ pre:focus-visible {
   border-color: var(--active);
   color: var(--active-ink);
   box-shadow: 0 2px 0 var(--lip);
+}
+
+.button.mono-btn:hover:not(:disabled) {
+  background: var(--active);
+  color: var(--active-ink);
+  filter: brightness(0.9);
 }
 
 .theme-btn {
@@ -421,6 +442,10 @@ input[type="checkbox"] {
   border-left: 1px solid var(--border);
 }
 
+.tabs [role="tab"][aria-selected="false"]:hover {
+  background: var(--well);
+}
+
 .tabs [role="tab"][aria-selected="true"] {
   background: var(--active);
   color: var(--active-ink);
@@ -444,7 +469,24 @@ input[type="checkbox"] {
   display: grid;
   grid-template-columns: minmax(300px, 390px) minmax(0, 1fr);
   gap: 14px;
-  align-items: start;
+  align-items: stretch;
+}
+
+.files-panel,
+.output-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.output-panel .preview-well {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.output-panel #preview-output {
+  flex: 1;
 }
 
 .inline-actions {
@@ -486,6 +528,8 @@ input[type="checkbox"] {
 }
 
 .file-list {
+  flex: 1;
+  min-height: 180px;
   max-height: 560px;
   overflow: auto;
   padding: 6px;
@@ -580,10 +624,20 @@ input[type="checkbox"] {
   font: 12px/1 var(--mono);
 }
 
+.chunk-btn[aria-pressed="false"]:hover {
+  background: var(--well);
+}
+
 .chunk-btn[aria-pressed="true"] {
   background: var(--active);
   border-color: var(--active);
   color: var(--active-ink);
+}
+
+.chunk-btn[aria-pressed="true"]:hover {
+  background: var(--active);
+  color: var(--active-ink);
+  filter: brightness(0.9);
 }
 
 .redaction-panel {
