@@ -1,0 +1,6 @@
+{
+  "slug": "pack-desk",
+  "name": "PackDesk",
+  "category": "Offline Utility",
+  "tagline": "PackDesk scans local repositories, redacts known secret patterns in output, and exports Markdown bundles, git diffs, and bounded chunks."
+}
