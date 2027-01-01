@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PackDesk — Local Context Workbench</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="frame masthead-inner">
+      <div class="brand">
+        <span class="brand-lockup" aria-label="PackDesk">
+          <span class="brand-part">PCK</span><span class="brand-part">DESK</span>
+        </span>
+        <span class="brand-by">by SysCodex</span>
+      </div>
+      <div class="masthead-tools">
+        <span class="listener-wrap">
+          <span class="led-dot live" aria-hidden="true"></span>
+          <code class="listener" id="listener">127.0.0.1:4951</code>
+        </span>
+        <button class="button theme-btn" type="button" id="theme-toggle" aria-pressed="false">
+          <span class="theme-swatch" aria-hidden="true"></span>
+          <span id="theme-label">Carbon dark</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="frame workbench">
+    <h1 class="sr-only">PackDesk local context workbench</h1>
+
+    <section class="panel source-panel" aria-labelledby="source-heading">
+      <div class="panel-head">
+        <h2 id="source-heading">Source directory</h2>
+        <span class="meta-note" id="git-badge" hidden></span>
+      </div>
+      <div class="panel-body">
+        <form id="scan-form" class="control-row">
+          <label class="sr-only" for="root-input">Project directory</label>
+          <input id="root-input" type="text" autocomplete="off" spellcheck="false" placeholder="Select a local folder to scan" required>
+          <button class="button" type="button" id="browse-source-btn">Browse folder</button>
+          <button class="button mono-btn" type="submit" id="scan-btn">Scan</button>
+        </form>
+        <div class="filter-toggles" role="group" aria-label="Scan filters">
+          <label class="check-label"><input type="checkbox" id="opt-gitignore" checked> Respect .gitignore</label>
+          <label class="check-label"><input type="checkbox" id="opt-default-dirs" checked> Skip default dirs</label>
+          <label class="check-label"><input type="checkbox" id="opt-lockfiles" checked> Skip lockfiles</label>
+          <label class="check-label"><input type="checkbox" id="opt-hidden"> Skip hidden</label>
+          <label class="select-inline">
+            <span>Max file</span>
+            <select id="opt-max-size">
+              <option value="131072">128 KiB</option>
+              <option value="524288" selected>512 KiB</option>
+              <option value="1048576">1 MiB</option>
+              <option value="2097152">2 MiB</option>
+            </select>
+          </label>
+        </div>
+        <p class="status-line" id="scan-status" role="status" aria-live="polite" hidden></p>
+      </div>
+    </section>
+
+    <section class="telemetry-strip" aria-label="Selection summary">
+      <div class="telemetry-cell">
+        <span class="telemetry-label">SCANNED FILES</span>
+        <strong class="telemetry-value" id="stat-scanned">0</strong>
+      </div>
+      <div class="telemetry-cell">
+        <span class="telemetry-label">SELECTED</span>
+        <strong class="telemetry-value" id="stat-selected">0</strong>
+      </div>
+      <div class="telemetry-cell">
+        <span class="telemetry-label">SELECTED BYTES</span>
+        <strong class="telemetry-value" id="stat-bytes">0 B</strong>
+      </div>
+      <div class="telemetry-cell">
+        <span class="telemetry-label">EST. TOKENS (~4 CHARS/TOK)</span>
+        <strong class="telemetry-value" id="stat-tokens">~0</strong>
+      </div>
+      <div class="telemetry-cell">
+        <span class="telemetry-label">REDACTION HITS</span>
+        <strong class="telemetry-value" id="stat-hits">—</strong>
+      </div>
+    </section>
+
+    <div class="mode-bar">
+      <div class="tabs" role="tablist" aria-label="Export modes">
+        <button type="button" role="tab" id="tab-bundle" data-mode="bundle" aria-controls="panel-output" aria-selected="true">Context Bundle</button>
+        <button type="button" role="tab" id="tab-diff" data-mode="diff" aria-controls="panel-output" aria-selected="false" tabindex="-1">Diff Review</button>
+        <button type="button" role="tab" id="tab-chunk" data-mode="chunk" aria-controls="panel-output" aria-selected="false" tabindex="-1">Chunk Export</button>
+      </div>
+      <label class="check-label redact-toggle">
+        <input type="checkbox" id="opt-redact" checked>
+        <span class="led-dot signal" id="redact-led" aria-hidden="true"></span>
+        <span>Redact secrets in output</span>
+      </label>
+    </div>
+
+    <div class="workspace-grid">
+      <section class="panel files-panel" aria-labelledby="files-heading">
+        <div class="panel-head">
+          <h2 id="files-heading">Files</h2>
+          <div class="inline-actions">
+            <button class="button compact" type="button" id="select-all-btn">Select all</button>
+            <button class="button compact" type="button" id="clear-all-btn">Clear</button>
+          </div>
+        </div>
+        <div class="files-toolbar">
+          <label class="sr-only" for="file-filter">Filter files</label>
+          <input id="file-filter" type="search" placeholder="Filter by path or extension" autocomplete="off">
+          <span class="skip-summary" id="skip-summary">No scan yet</span>
+        </div>
+        <div class="file-list" id="file-list" role="region" aria-label="Scanned files">
+          <p class="empty-state">Choose a local folder and press Scan to list readable text files.</p>
+        </div>
+      </section>
+
+      <section class="panel output-panel" id="panel-output" role="tabpanel" aria-labelledby="tab-bundle">
+        <div class="panel-head">
+          <h2 id="output-heading">Context Bundle</h2>
+          <span class="meta-note" id="output-meta">Not generated</span>
+        </div>
+
+        <div class="mode-options" id="opts-bundle">
+          <label class="check-label"><input type="checkbox" id="opt-tree" checked> Include file tree header</label>
+          <button class="button primary" type="button" id="generate-btn">Generate preview</button>
+        </div>
+
+        <div class="mode-options" id="opts-diff" hidden>
+          <label class="select-inline">
+            <span>Scope</span>
+            <select id="diff-scope">
+              <option value="unstaged">Unstaged changes</option>
+              <option value="staged">Staged changes</option>
+              <option value="base">Compare to base ref</option>
+            </select>
+          </label>
+          <label class="select-inline" id="diff-ref-wrap" hidden>
+            <span>Base ref</span>
+            <select id="diff-base-ref"></select>
+          </label>
+          <label class="check-label"><input type="checkbox" id="diff-context"> Include touched file context</label>
+          <button class="button primary" type="button" id="generate-diff-btn">Build diff</button>
+        </div>
+
+        <div class="mode-options" id="opts-chunk" hidden>
+          <label class="select-inline">
+            <span>Chunk budget</span>
+            <select id="chunk-budget">
+              <option value="4000">~4,000 tokens (16 KiB)</option>
+              <option value="8000" selected>~8,000 tokens (32 KiB)</option>
+              <option value="16000">~16,000 tokens (64 KiB)</option>
+              <option value="32000">~32,000 tokens (128 KiB)</option>
+            </select>
+          </label>
+          <label class="select-inline">
+            <span>Prefix</span>
+            <input id="chunk-prefix" type="text" value="packdesk-bundle" spellcheck="false">
+          </label>
+          <button class="button primary" type="button" id="generate-chunk-btn">Split chunks</button>
+        </div>
+
+        <div class="chunk-bar" id="chunk-bar" hidden></div>
+
+        <div class="redaction-panel" id="redaction-panel" hidden>
+          <details id="redaction-details">
+            <summary id="redaction-summary">0 redaction findings</summary>
+            <div class="redaction-list" id="redaction-list"></div>
+          </details>
+        </div>
+
+        <div class="warnings-box" id="warnings-box" hidden></div>
+
+        <div class="preview-well">
+          <pre id="preview-output" tabindex="0">Output preview appears here after generation. Source files are never modified.</pre>
+        </div>
+
+        <div class="export-bar">
+          <div class="export-fields">
+            <div class="field-group">
+              <label for="export-dir">Export folder</label>
+              <div class="control-row tight">
+                <input id="export-dir" type="text" placeholder="Destination folder path" autocomplete="off" spellcheck="false">
+                <button class="button compact" type="button" id="browse-export-btn">Browse</button>
+              </div>
+            </div>
+            <div class="field-group" id="export-filename-group">
+              <label for="export-filename">Filename</label>
+              <input id="export-filename" type="text" value="packdesk-bundle.md" spellcheck="false">
+            </div>
+          </div>
+          <div class="export-actions">
+            <button class="button" type="button" id="copy-btn">Copy output</button>
+            <button class="button mono-btn" type="button" id="export-btn">Export .md</button>
+          </div>
+          <p class="status-line" id="export-status" role="status" aria-live="polite" hidden></p>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <dialog class="modal" id="browse-modal" aria-labelledby="browse-title">
+    <div class="modal-head">
+      <h2 id="browse-title">Select directory</h2>
+      <button class="button compact" type="button" id="browse-close">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="browse-nav">
+        <button class="button compact" type="button" id="browse-up">Up</button>
+        <button class="button compact" type="button" id="browse-home">Home</button>
+        <div id="browse-roots" class="browse-roots"></div>
+        <label class="check-label"><input type="checkbox" id="browse-hidden"> Hidden</label>
+      </div>
+      <code class="browse-path" id="browse-current-path"></code>
+      <p class="status-line warn" id="browse-warning" hidden></p>
+      <div class="browse-list" id="browse-list" role="list"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="button" type="button" id="browse-cancel">Cancel</button>
+      <button class="button primary" type="button" id="browse-select">Use this folder</button>
+    </div>
+  </dialog>
+
+  <dialog class="modal small" id="overwrite-modal" aria-labelledby="overwrite-title">
+    <div class="modal-head">
+      <h2 id="overwrite-title">Confirm overwrite</h2>
+    </div>
+    <div class="modal-body">
+      <p>The following file(s) already exist in the export folder:</p>
+      <ul class="overwrite-list" id="overwrite-list"></ul>
+      <p class="meta-note">Replace existing file(s) with the newly generated output?</p>
+    </div>
+    <div class="modal-foot">
+      <button class="button" type="button" id="overwrite-cancel">Cancel</button>
+      <button class="button primary" type="button" id="overwrite-confirm">Overwrite file(s)</button>
+    </div>
+  </dialog>
+</body>
+</html>
