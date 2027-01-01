@@ -31,13 +31,23 @@
 
   function applyTheme(theme) {
     const isCarbon = theme === "carbon";
+    const label = isCarbon ? "Aluminum light" : "Carbon dark";
+    const hint = isCarbon ? "Switch to Aluminum light theme" : "Switch to Carbon dark theme";
     if (isCarbon) {
       document.documentElement.setAttribute("data-theme", "carbon");
     } else {
       document.documentElement.removeAttribute("data-theme");
     }
-    $("theme-toggle").setAttribute("aria-pressed", String(isCarbon));
-    $("theme-label").textContent = isCarbon ? "Aluminum light" : "Carbon dark";
+    const themeBtn = $("theme-toggle");
+    const themeLabel = $("theme-label");
+    if (themeLabel) {
+      themeLabel.textContent = label;
+    } else {
+      themeBtn.textContent = label;
+    }
+    themeBtn.setAttribute("aria-pressed", String(isCarbon));
+    themeBtn.setAttribute("title", hint);
+    themeBtn.setAttribute("aria-label", hint);
     localStorage.setItem("packdesk-theme", theme);
   }
 
