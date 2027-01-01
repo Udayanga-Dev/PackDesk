@@ -1,0 +1,22 @@
+# Build outputs
+/packdesk
+/packdesk.exe
+/dist/
+*.test
+*.out
+coverage.out
+
+# Local dotenv files
+.env*
+!.env.example
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
