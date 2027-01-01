@@ -101,7 +101,7 @@
     </div>
 
     <div class="workspace-grid">
-      <section class="panel files-panel" aria-labelledby="files-heading">
+      <section class="panel files-panel" id="files-panel" aria-labelledby="files-heading">
         <div class="panel-head">
           <h2 id="files-heading">Files</h2>
           <div class="inline-actions">
@@ -113,6 +113,7 @@
           <label class="sr-only" for="file-filter">Filter files</label>
           <input id="file-filter" type="search" placeholder="Filter by path or extension" autocomplete="off">
           <span class="skip-summary" id="skip-summary">No scan yet</span>
+          <span class="mode-hint" id="files-mode-hint" hidden>Diff Review reads local git changes instead of checked files.</span>
         </div>
         <div class="file-list" id="file-list" role="region" aria-label="Scanned files">
           <p class="empty-state">Choose a local folder and press Scan to list readable text files.</p>
@@ -126,41 +127,47 @@
         </div>
 
         <div class="mode-options" id="opts-bundle">
-          <label class="check-label"><input type="checkbox" id="opt-tree" checked> Include file tree header</label>
+          <div class="mode-options-group">
+            <label class="check-label"><input type="checkbox" id="opt-tree" checked> Include file tree header</label>
+          </div>
           <button class="button primary" type="button" id="generate-btn">Generate preview</button>
         </div>
 
         <div class="mode-options" id="opts-diff" hidden>
-          <label class="select-inline">
-            <span>Scope</span>
-            <select id="diff-scope">
-              <option value="unstaged">Unstaged changes</option>
-              <option value="staged">Staged changes</option>
-              <option value="base">Compare to base ref</option>
-            </select>
-          </label>
-          <label class="select-inline" id="diff-ref-wrap" hidden>
-            <span>Base ref</span>
-            <select id="diff-base-ref"></select>
-          </label>
-          <label class="check-label"><input type="checkbox" id="diff-context"> Include touched file context</label>
+          <div class="mode-options-group">
+            <label class="select-inline">
+              <span>Scope</span>
+              <select id="diff-scope">
+                <option value="unstaged">Unstaged changes</option>
+                <option value="staged">Staged changes</option>
+                <option value="base">Compare to base ref</option>
+              </select>
+            </label>
+            <label class="select-inline" id="diff-ref-wrap" hidden>
+              <span>Base ref</span>
+              <select id="diff-base-ref"></select>
+            </label>
+            <label class="check-label"><input type="checkbox" id="diff-context"> Include touched file context</label>
+          </div>
           <button class="button primary" type="button" id="generate-diff-btn">Build diff</button>
         </div>
 
         <div class="mode-options" id="opts-chunk" hidden>
-          <label class="select-inline">
-            <span>Chunk budget</span>
-            <select id="chunk-budget">
-              <option value="4000">~4,000 tokens (16 KiB)</option>
-              <option value="8000" selected>~8,000 tokens (32 KiB)</option>
-              <option value="16000">~16,000 tokens (64 KiB)</option>
-              <option value="32000">~32,000 tokens (128 KiB)</option>
-            </select>
-          </label>
-          <label class="select-inline">
-            <span>Prefix</span>
-            <input id="chunk-prefix" type="text" value="packdesk-bundle" spellcheck="false">
-          </label>
+          <div class="mode-options-group">
+            <label class="select-inline">
+              <span>Chunk budget</span>
+              <select id="chunk-budget">
+                <option value="4000">~4,000 tokens (16 KiB)</option>
+                <option value="8000" selected>~8,000 tokens (32 KiB)</option>
+                <option value="16000">~16,000 tokens (64 KiB)</option>
+                <option value="32000">~32,000 tokens (128 KiB)</option>
+              </select>
+            </label>
+            <label class="select-inline">
+              <span>Prefix</span>
+              <input id="chunk-prefix" type="text" value="packdesk-bundle" spellcheck="false">
+            </label>
+          </div>
           <button class="button primary" type="button" id="generate-chunk-btn">Split chunks</button>
         </div>
 

@@ -2,6 +2,7 @@
   "use strict";
 
   const $ = (id) => document.getElementById(id);
+  const encoder = new TextEncoder();
 
   const state = {
     mode: "bundle",
@@ -9,12 +10,19 @@
     files: [],
     selected: new Set(),
     git: { isGit: false, branch: "", baseRefs: [] },
-    lastPack: null,
+    packsByMode: { bundle: null, diff: null, chunk: null },
+    staleByMode: { bundle: false, diff: false, chunk: false },
     activeChunkIndex: 0,
+    packSeq: 0,
     browseTarget: "source",
     browseState: { currentPath: "", parentPath: "", homeDir: "", roots: [] },
     pendingOverwritePayload: null,
+    filenameTouched: false,
   };
+
+  function activePack() {
+    return state.packsByMode[state.mode];
+  }
 
   function initTheme() {
     const saved = localStorage.getItem("packdesk-theme");
@@ -77,6 +85,15 @@
     return { ok: res.ok, status: res.status, data };
   }
 
+  function markModesStale(modes) {
+    for (const m of modes) {
+      if (state.packsByMode[m]) {
+        state.staleByMode[m] = true;
+      }
+    }
+    renderOutputMeta();
+  }
+
   function updateTelemetry() {
     let bytes = 0;
     let tokens = 0;
@@ -90,8 +107,10 @@
     $("stat-selected").textContent = String(state.selected.size);
     $("stat-bytes").textContent = formatBytes(bytes);
     $("stat-tokens").textContent = `~${tokens.toLocaleString()}`;
-    if (state.lastPack) {
-      $("stat-hits").textContent = state.lastPack.redacted ? String((state.lastPack.hits || []).length) : "off";
+
+    const pack = activePack();
+    if (pack) {
+      $("stat-hits").textContent = pack.redacted ? String((pack.hits || []).length) : "off";
     } else {
       $("stat-hits").textContent = "—";
     }
@@ -103,7 +122,14 @@
     return state.files.filter((f) => f.path.toLowerCase().includes(q));
   }
 
+  function updateSelectionButtons() {
+    const hasFilter = $("file-filter").value.trim().length > 0;
+    $("select-all-btn").textContent = hasFilter ? "Select filtered" : "Select all";
+    $("clear-all-btn").textContent = hasFilter ? "Clear filtered" : "Clear";
+  }
+
   function renderFileList() {
+    updateSelectionButtons();
     const list = $("file-list");
     list.textContent = "";
     const items = filteredFiles();
@@ -136,6 +162,7 @@
         if (cb.checked) state.selected.add(f.path);
         else state.selected.delete(f.path);
         updateTelemetry();
+        markModesStale(["bundle", "chunk"]);
       });
 
       const name = document.createElement("span");
@@ -169,8 +196,10 @@
       opt.value = "";
       opt.textContent = "(unavailable)";
       refSelect.appendChild(opt);
+      refSelect.disabled = true;
       return;
     }
+    refSelect.disabled = false;
     badge.textContent = state.git.branch ? `git: ${state.git.branch}` : "git repo";
     for (const ref of state.git.baseRefs || []) {
       const opt = document.createElement("option");
@@ -178,6 +207,41 @@
       opt.textContent = ref;
       refSelect.appendChild(opt);
     }
+  }
+
+  function renderOutputMeta() {
+    const meta = $("output-meta");
+    const out = activePack();
+    if (!out) {
+      meta.textContent = "Not generated";
+      meta.classList.remove("stale");
+      return;
+    }
+    const stale = state.staleByMode[state.mode];
+    let text = `${formatBytes(out.totalBytes)} · ~${out.tokensEst.toLocaleString()} tokens est.`;
+    if (out.mode === "chunk" && out.chunks && out.chunks.length > 0) {
+      const ch = out.chunks[state.activeChunkIndex] || out.chunks[0];
+      text = `Part ${ch.index}/${out.chunks.length} (${formatBytes(ch.bytes)}) · Total ${formatBytes(out.totalBytes)} · ~${out.tokensEst.toLocaleString()} tokens est.`;
+    }
+    if (stale) {
+      text += " · outdated";
+    }
+    meta.textContent = text;
+    meta.classList.toggle("stale", Boolean(stale));
+  }
+
+  function resetPreviewUI() {
+    renderOutputMeta();
+    $("chunk-bar").hidden = true;
+    $("chunk-bar").textContent = "";
+    $("redaction-panel").hidden = true;
+    $("redaction-list").textContent = "";
+    $("redaction-details").open = false;
+    $("warnings-box").hidden = true;
+    $("warnings-box").textContent = "";
+    const preview = $("preview-output");
+    preview.textContent = "Output preview appears here after generation. Source files are never modified.";
+    preview.scrollTop = 0;
   }
 
   function switchMode(mode) {
@@ -198,12 +262,22 @@
     $("opts-diff").hidden = mode !== "diff";
     $("opts-chunk").hidden = mode !== "chunk";
     $("export-filename-group").hidden = mode === "chunk";
-    if (mode === "diff" && $("export-filename").value === "packdesk-bundle.md") {
-      $("export-filename").value = "packdesk-diff.md";
-    } else if (mode === "bundle" && $("export-filename").value === "packdesk-diff.md") {
-      $("export-filename").value = "packdesk-bundle.md";
+    $("files-panel").classList.toggle("mode-diff", mode === "diff");
+    $("files-mode-hint").hidden = mode !== "diff";
+
+    if (!state.filenameTouched) {
+      if (mode === "diff") $("export-filename").value = "packdesk-diff.md";
+      else if (mode === "bundle") $("export-filename").value = "packdesk-bundle.md";
     }
-    renderChunkBar();
+
+    setStatus("export-status", "");
+    state.activeChunkIndex = 0;
+    if (activePack()) {
+      renderPackOutput();
+    } else {
+      resetPreviewUI();
+    }
+    updateTelemetry();
   }
 
   async function scanDirectory() {
@@ -212,8 +286,10 @@
       setStatus("scan-status", "Enter or browse to a local directory path.", true);
       return;
     }
+    const prevRoot = state.root;
     $("scan-btn").disabled = true;
     setStatus("scan-status", "Scanning directory (read-only)...");
+    setStatus("export-status", "");
     try {
       const { ok, data } = await apiPost("/api/scan", {
         root,
@@ -228,13 +304,17 @@
       }
       state.root = data.scan.root;
       $("root-input").value = state.root;
-      if (!$("export-dir").value.trim()) {
+      const curExport = $("export-dir").value.trim();
+      if (!curExport || curExport === prevRoot) {
         $("export-dir").value = state.root;
       }
       state.files = data.scan.files || [];
       state.selected = new Set(state.files.map((f) => f.path));
       state.git = data.git || { isGit: false, baseRefs: [] };
-      state.lastPack = null;
+      state.packsByMode = { bundle: null, diff: null, chunk: null };
+      state.staleByMode = { bundle: false, diff: false, chunk: false };
+      state.activeChunkIndex = 0;
+      state.packSeq++;
 
       const s = data.scan.stats;
       const skips = [];
@@ -249,6 +329,7 @@
 
       renderGitState();
       renderFileList();
+      resetPreviewUI();
       setStatus("scan-status", `Scanned ${s.totalFiles} files (${formatBytes(s.totalBytes)}, ~${s.totalTokensEst.toLocaleString()} tokens est.).`);
     } catch (err) {
       setStatus("scan-status", err.message, true);
@@ -274,6 +355,12 @@
     };
   }
 
+  function setGenerateButtonsDisabled(disabled) {
+    $("generate-btn").disabled = disabled;
+    $("generate-diff-btn").disabled = disabled;
+    $("generate-chunk-btn").disabled = disabled;
+  }
+
   async function generatePreview() {
     setStatus("export-status", "");
     const payload = buildPackPayload(true);
@@ -281,24 +368,44 @@
       setStatus("export-status", "Scan a project directory first.", true);
       return;
     }
+    if (payload.mode === "diff" && payload.diffScope === "base" && (!state.git.isGit || !payload.baseRef)) {
+      setStatus("export-status", "No git base ref is available for this folder.", true);
+      return;
+    }
+
+    const reqMode = payload.mode;
+    const seq = ++state.packSeq;
+    setGenerateButtonsDisabled(true);
+    $("output-meta").textContent = "Generating...";
     try {
       const { ok, data } = await apiPost("/api/pack", payload);
+      if (seq !== state.packSeq) return;
       if (!ok) {
         throw new Error(data.error || "Failed to generate output");
       }
-      state.lastPack = data;
-      state.activeChunkIndex = 0;
-      renderPackOutput();
-      updateTelemetry();
+      state.packsByMode[reqMode] = data;
+      state.staleByMode[reqMode] = false;
+      if (state.mode === reqMode) {
+        state.activeChunkIndex = 0;
+        renderPackOutput();
+        updateTelemetry();
+      }
     } catch (err) {
+      if (seq !== state.packSeq) return;
+      renderOutputMeta();
       setStatus("export-status", err.message, true);
+    } finally {
+      if (seq === state.packSeq) {
+        setGenerateButtonsDisabled(false);
+      }
     }
   }
 
   function renderChunkBar() {
     const bar = $("chunk-bar");
     bar.textContent = "";
-    const chunks = state.lastPack && state.lastPack.mode === "chunk" ? (state.lastPack.chunks || []) : [];
+    const out = activePack();
+    const chunks = out && out.mode === "chunk" ? (out.chunks || []) : [];
     if (state.mode !== "chunk" || chunks.length === 0) {
       bar.hidden = true;
       return;
@@ -313,17 +420,23 @@
       btn.addEventListener("click", () => {
         state.activeChunkIndex = idx;
         renderChunkBar();
-        $("preview-output").textContent = ch.content;
+        renderOutputMeta();
+        const preview = $("preview-output");
+        preview.textContent = ch.content;
+        preview.scrollTop = 0;
       });
       bar.appendChild(btn);
     });
   }
 
   function renderPackOutput() {
-    const out = state.lastPack;
-    if (!out) return;
+    const out = activePack();
+    if (!out) {
+      resetPreviewUI();
+      return;
+    }
 
-    $("output-meta").textContent = `${formatBytes(out.totalBytes)} · ~${out.tokensEst.toLocaleString()} tokens est.`;
+    renderOutputMeta();
 
     const warnBox = $("warnings-box");
     if (out.warnings && out.warnings.length > 0) {
@@ -335,12 +448,14 @@
     }
 
     renderChunkBar();
+    const preview = $("preview-output");
     if (out.mode === "chunk" && out.chunks && out.chunks.length > 0) {
       const active = out.chunks[state.activeChunkIndex] || out.chunks[0];
-      $("preview-output").textContent = active.content;
+      preview.textContent = active.content;
     } else {
-      $("preview-output").textContent = out.content || "(empty output)";
+      preview.textContent = out.content || "(empty output)";
     }
+    preview.scrollTop = 0;
 
     const rPanel = $("redaction-panel");
     const rList = $("redaction-list");
@@ -382,18 +497,20 @@
       rList.appendChild(frag);
     } else {
       rPanel.hidden = true;
+      $("redaction-details").open = false;
     }
   }
 
   async function copyOutput() {
-    if (!state.lastPack) {
+    const out = activePack();
+    if (!out) {
       setStatus("export-status", "Generate a preview before copying.", true);
       return;
     }
     const text =
-      state.lastPack.mode === "chunk" && state.lastPack.chunks && state.lastPack.chunks[state.activeChunkIndex]
-        ? state.lastPack.chunks[state.activeChunkIndex].content
-        : state.lastPack.content;
+      out.mode === "chunk" && out.chunks && out.chunks[state.activeChunkIndex]
+        ? out.chunks[state.activeChunkIndex].content
+        : out.content;
 
     try {
       if (navigator.clipboard && window.isSecureContext) {
@@ -411,29 +528,33 @@
           throw new Error("Clipboard write blocked by browser");
         }
       }
-      setStatus("export-status", `Copied ${formatBytes(text.length)} to clipboard.`);
+      setStatus("export-status", `Copied ${formatBytes(encoder.encode(text).length)} to clipboard.`);
     } catch (err) {
       setStatus("export-status", `Copy failed: ${err.message}. Select the preview text and copy manually.`, true);
     }
   }
 
-  async function runExport(overwrite) {
-    const outputDir = $("export-dir").value.trim();
-    if (!outputDir) {
+  async function runExport(overwrite, explicitPayload = null) {
+    const payload = explicitPayload
+      ? { ...explicitPayload, overwrite: Boolean(overwrite) }
+      : {
+          ...buildPackPayload(false),
+          outputDir: $("export-dir").value.trim(),
+          filename: $("export-filename").value.trim(),
+          overwrite: Boolean(overwrite),
+        };
+
+    if (!payload.outputDir) {
       setStatus("export-status", "Choose an export folder first.", true);
       return;
     }
-    const payload = {
-      ...buildPackPayload(false),
-      outputDir,
-      filename: $("export-filename").value.trim(),
-      overwrite: Boolean(overwrite),
-    };
     if (!payload.root) {
       setStatus("export-status", "Scan a project directory first.", true);
       return;
     }
+
     $("export-btn").disabled = true;
+    $("overwrite-confirm").disabled = true;
     try {
       const { ok, status, data } = await apiPost("/api/export", payload);
       if (status === 409 && data.needsOverwrite) {
@@ -457,6 +578,7 @@
       setStatus("export-status", err.message, true);
     } finally {
       $("export-btn").disabled = false;
+      $("overwrite-confirm").disabled = false;
     }
   }
 
@@ -473,6 +595,7 @@
     const params = new URLSearchParams();
     if (path) params.set("path", path);
     if (showHidden) params.set("showHidden", "true");
+    const list = $("browse-list");
     try {
       const data = await apiGet(`/api/browse?${params.toString()}`);
       state.browseState = data;
@@ -496,9 +619,9 @@
         warn.textContent = data.warning;
       } else {
         warn.hidden = true;
+        warn.textContent = "";
       }
 
-      const list = $("browse-list");
       list.textContent = "";
       if (!data.directories || data.directories.length === 0) {
         const empty = document.createElement("p");
@@ -512,6 +635,7 @@
           btn.className = "browse-item";
           const label = document.createElement("span");
           label.textContent = d.name;
+          label.title = d.name;
           btn.appendChild(label);
           if (d.hasGit) {
             const tag = document.createElement("span");
@@ -523,10 +647,24 @@
           list.appendChild(btn);
         }
       }
+      list.scrollTop = 0;
     } catch (err) {
+      list.textContent = "";
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "Unable to open this path. Use Home or a drive root above.";
+      list.appendChild(empty);
       $("browse-warning").hidden = false;
       $("browse-warning").textContent = err.message;
     }
+  }
+
+  function enableBackdropClose(dialog) {
+    dialog.addEventListener("click", (e) => {
+      if (e.target === dialog) {
+        dialog.close();
+      }
+    });
   }
 
   function bindEvents() {
@@ -544,10 +682,12 @@
     $("select-all-btn").addEventListener("click", () => {
       for (const f of filteredFiles()) state.selected.add(f.path);
       renderFileList();
+      markModesStale(["bundle", "chunk"]);
     });
     $("clear-all-btn").addEventListener("click", () => {
       for (const f of filteredFiles()) state.selected.delete(f.path);
       renderFileList();
+      markModesStale(["bundle", "chunk"]);
     });
 
     const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
@@ -569,10 +709,20 @@
     $("opt-redact").addEventListener("change", () => {
       $("redact-led").classList.toggle("signal", $("opt-redact").checked);
       $("redact-led").classList.toggle("off", !$("opt-redact").checked);
+      markModesStale(["bundle", "diff", "chunk"]);
     });
 
+    $("opt-tree").addEventListener("change", () => markModesStale(["bundle"]));
     $("diff-scope").addEventListener("change", () => {
       $("diff-ref-wrap").hidden = $("diff-scope").value !== "base";
+      markModesStale(["diff"]);
+    });
+    $("diff-base-ref").addEventListener("change", () => markModesStale(["diff"]));
+    $("diff-context").addEventListener("change", () => markModesStale(["diff"]));
+    $("chunk-budget").addEventListener("change", () => markModesStale(["chunk"]));
+    $("chunk-prefix").addEventListener("input", () => markModesStale(["chunk"]));
+    $("export-filename").addEventListener("input", () => {
+      state.filenameTouched = true;
     });
 
     $("generate-btn").addEventListener("click", generatePreview);
@@ -611,14 +761,20 @@
       state.pendingOverwritePayload = null;
       $("overwrite-modal").close();
     });
+    $("overwrite-modal").addEventListener("close", () => {
+      state.pendingOverwritePayload = null;
+    });
     $("overwrite-confirm").addEventListener("click", async () => {
       const pending = state.pendingOverwritePayload;
       state.pendingOverwritePayload = null;
       $("overwrite-modal").close();
       if (pending) {
-        await runExport(true);
+        await runExport(true, pending);
       }
     });
+
+    enableBackdropClose($("browse-modal"));
+    enableBackdropClose($("overwrite-modal"));
   }
 
   async function boot() {
