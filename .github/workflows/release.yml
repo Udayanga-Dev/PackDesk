@@ -1,0 +1,115 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  CGO_ENABLED: '0'
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test ./...
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Cross-build and hash binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          commit=$(git rev-parse HEAD)
+          for target in windows/amd64 darwin/arm64 darwin/amd64 linux/amd64; do
+            os=${target%/*}
+            arch=${target#*/}
+            suffix=''
+            if [[ "$os" == 'windows' ]]; then
+              suffix='.exe'
+            fi
+            GOOS="$os" GOARCH="$arch" go build -trimpath \
+              -ldflags "-s -w -X main.version=$RELEASE_TAG -X main.commit=$commit" \
+              -o "dist/packdesk-$os-$arch$suffix" .
+          done
+          cd dist
+          sha256sum packdesk-windows-amd64.exe packdesk-darwin-arm64 packdesk-darwin-amd64 packdesk-linux-amd64 > SHA256SUMS.txt
+      - name: Generate release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="$RELEASE_TAG"
+          PREV_TAG=$(git describe --tags --abbrev=0 --match 'v*' "${TAG}^" 2>/dev/null || true)
+
+          notes=''
+          if [[ "$(git cat-file -t "$TAG")" == 'tag' ]]; then
+            notes=$(git tag -l --format='%(contents)' "$TAG")
+          fi
+
+          if [[ -z "${notes//[[:space:]]/}" ]]; then
+            if [[ -n "$PREV_TAG" ]]; then
+              notes=$(git log --no-merges --pretty=format:'- %s' "${PREV_TAG}..${TAG}")
+            fi
+            if [[ -z "${notes//[[:space:]]/}" ]]; then
+              notes=$(git log --no-merges -n 15 --pretty=format:'- %s' "$TAG")
+            fi
+          fi
+
+          printf '%s\n' "$notes" > release_notes.md
+          if [[ -n "$PREV_TAG" ]]; then
+            printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' \
+              "$GITHUB_REPOSITORY" "$PREV_TAG" "$TAG" >> release_notes.md
+          fi
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$RELEASE_TAG" --verify-tag --notes-file release_notes.md dist/packdesk-* dist/SHA256SUMS.txt
+
+  notify-syscodex:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Notify SysCodex Web of the published release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.SYSCODEX_SYNC_TOKEN }}
+        run: |
+          : "${GH_TOKEN:?Configure SYSCODEX_SYNC_TOKEN with write access to SysCodex-Web contents}"
+          actor=$(gh api user --jq .login)
+          if [[ "$actor" != Udayanga-Dev ]]; then
+            echo "::error::SYSCODEX_SYNC_TOKEN must authenticate as Udayanga-Dev."
+            exit 1
+          fi
+          gh api --method POST repos/Udayanga-Dev/SysCodex-Web/dispatches \
+            -f event_type=tool-published \
+            -f "client_payload[repo]=$GITHUB_REPOSITORY" \
+            -f "client_payload[tag]=$GITHUB_REF_NAME"
