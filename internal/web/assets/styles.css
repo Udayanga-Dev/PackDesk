@@ -893,6 +893,8 @@ input[type="checkbox"] {
 @media (max-width: 600px) {
   .frame { width: calc(100% - 20px); }
   .masthead-tools { width: 100%; justify-content: space-between; }
+  .control-row input { flex: 1 1 100%; }
+  .control-row .button { flex: 1; }
   .tabs { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .tabs [role="tab"] { padding: 6px 8px; font-size: 13px; }
   .export-actions { justify-content: stretch; }
